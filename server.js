@@ -1,10 +1,11 @@
+
 const express = require("express");
 const cors = require("cors");
 
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 const PORT = process.env.PORT || 10000;
 
@@ -13,7 +14,7 @@ app.get("/", (req, res) => {
     res.json({
         app: "Vidora",
         status: "online",
-        message: "Welcome to Vidora API"
+        message: "Vidora server is running"
     });
 });
 
@@ -26,63 +27,61 @@ app.get("/api/status", (req, res) => {
     });
 });
 
-// استقبال روابط الفيديو
+// معالجة رابط فيديو مباشر
 app.post("/api/download", (req, res) => {
+    const { url } = req.body || {};
 
-    const { url, platform } = req.body;
-
-    if (!url || !platform) {
+    if (!url) {
         return res.status(400).json({
             success: false,
-            message: "Please provide URL and platform"
+            message: "Please provide a video URL"
         });
     }
 
-    const domains = {
-        tiktok: ["tiktok.com"],
-        instagram: ["instagram.com"],
-        facebook: ["facebook.com", "fb.watch"]
-    };
-
-    const allowed = domains[platform.toLowerCase()];
-
-    if (!allowed) {
-        return res.status(400).json({
-            success: false,
-            message: "Unsupported platform"
-        });
-    }
-
-    let parsed;
+    let video;
 
     try {
-        parsed = new URL(url);
-    } catch {
+        video = new URL(url);
+    } catch (error) {
         return res.status(400).json({
             success: false,
             message: "Invalid URL"
         });
     }
 
-    const valid = allowed.some(domain =>
-        parsed.hostname === domain ||
-        parsed.hostname.endsWith("." + domain)
-    );
-
-    if (!valid || parsed.protocol !== "https:") {
+    if (video.protocol !== "https:" &&
+        video.protocol !== "http:") {
         return res.status(400).json({
             success: false,
-            message: "Invalid platform URL"
+            message: "Invalid video URL"
         });
     }
 
-    return res.status(501).json({
-        success: false,
-        platform: platform,
-        message: "Download integration is not configured yet."
+    const allowedFormats = [
+        ".mp4",
+        ".webm",
+        ".mov"
+    ];
+
+    const isVideo = allowedFormats.some(format =>
+        video.pathname.toLowerCase().endsWith(format)
+    );
+
+    if (!isVideo) {
+        return res.status(400).json({
+            success: false,
+            message: "This is not a direct video link. Please use an authorized MP4, WEBM or MOV link."
+        });
+    }
+
+    res.json({
+        success: true,
+        downloadUrl: video.href,
+        message: "Video link is ready"
     });
 });
 
-app.listen(PORT, "0.0.0.0", () => {
+// تشغيل الخادم
+app.listen(PORT, () => {
     console.log("Vidora server running on port " + PORT);
 });
