@@ -1,6 +1,6 @@
-
 const express = require("express");
 const cors = require("cors");
+const { spawn } = require("child_process");
 
 const app = express();
 
@@ -9,21 +9,27 @@ app.use(express.json({ limit: "1mb" }));
 
 const PORT = process.env.PORT || 10000;
 
-const platforms = {
-  "tiktok.com": "TikTok",
-  "instagram.com": "Instagram",
-  "facebook.com": "Facebook",
-  "fb.watch": "Facebook"
-};
+const allowedDomains = [
+  "tiktok.com",
+  "instagram.com",
+  "facebook.com",
+  "fb.watch"
+];
 
-function getPlatform(hostname) {
-  const host = hostname.toLowerCase().replace(/^www\./, "");
+function detectPlatform(host) {
+  host = host.toLowerCase().replace(/^www\./, "");
 
-  for (const domain of Object.keys(platforms)) {
-    if (host === domain || host.endsWith("." + domain)) {
-      return platforms[domain];
-    }
-  }
+  if (host === "tiktok.com" || host.endsWith(".tiktok.com"))
+    return "TikTok";
+
+  if (host === "instagram.com" || host.endsWith(".instagram.com"))
+    return "Instagram";
+
+  if (
+    host === "facebook.com" ||
+    host.endsWith(".facebook.com") ||
+    host === "fb.watch"
+  ) return "Facebook";
 
   return null;
 }
@@ -32,7 +38,7 @@ app.get("/", (req, res) => {
   res.json({
     app: "Vidora",
     status: "online",
-    message: "Vidora server is running"
+    message: "Vidora Downloader is ready"
   });
 });
 
@@ -40,12 +46,13 @@ app.get("/api/status", (req, res) => {
   res.json({
     success: true,
     server: "Vidora",
-    status: "running",
-    version: "2.0"
+    downloader: "yt-dlp",
+    status: "running"
   });
 });
 
-app.post("/api/download", async (req, res) => {
+app.post("/api/download", (req, res) => {
+
   const { url } = req.body || {};
 
   if (!url) {
@@ -55,10 +62,10 @@ app.post("/api/download", async (req, res) => {
     });
   }
 
-  let video;
+  let parsed;
 
   try {
-    video = new URL(url);
+    parsed = new URL(url);
   } catch {
     return res.status(400).json({
       success: false,
@@ -66,48 +73,109 @@ app.post("/api/download", async (req, res) => {
     });
   }
 
-  if (!["http:", "https:"].includes(video.protocol)) {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     return res.status(400).json({
       success: false,
-      message: "Invalid URL protocol"
+      message: "Invalid URL"
     });
   }
 
-  const platform = getPlatform(video.hostname);
+  const platform = detectPlatform(parsed.hostname);
 
-  if (platform) {
-    return res.json({
-      success: true,
-      platform,
-      downloadable: false,
-      openUrl: video.href,
-      message:
-        "Open the original video and use the platform's official download option if available."
+  if (!platform) {
+    return res.status(400).json({
+      success: false,
+      message: "Unsupported platform"
     });
   }
 
-  const allowedFormats = [".mp4", ".webm", ".mov"];
+  res.setHeader("Content-Type", "application/octet-stream");
 
-  const isDirectVideo = allowedFormats.some(format =>
-    video.pathname.toLowerCase().endsWith(format)
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="vidora-video.mp4"'
   );
 
-  if (isDirectVideo) {
-    return res.json({
-      success: true,
-      platform: "Direct video",
-      downloadable: true,
-      downloadUrl: video.href,
-      message: "Direct video link is ready"
-    });
-  }
+  const args = [
+    "--no-playlist",
+    "--no-warnings",
+    "--quiet",
+    "--format",
+    "best[ext=mp4]/best",
+    "--output",
+    "-",
+    parsed.href
+  ];
 
-  return res.status(400).json({
-    success: false,
-    message: "Unsupported video link"
+  const downloader = spawn("yt-dlp", args);
+
+  let errorOutput = "";
+  let started = false;
+
+  const timeout = setTimeout(() => {
+    downloader.kill("SIGKILL");
+
+    if (!res.headersSent) {
+      res.status(504).json({
+        success: false,
+        message: "Download timed out"
+      });
+    } else {
+      res.destroy();
+    }
+  }, 120000);
+
+  downloader.stdout.on("data", chunk => {
+    started = true;
+    res.write(chunk);
   });
+
+  downloader.stderr.on("data", chunk => {
+    errorOutput += chunk.toString();
+  });
+
+  downloader.on("error", () => {
+    clearTimeout(timeout);
+
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        message: "Downloader is not installed on server"
+      });
+    } else {
+      res.destroy();
+    }
+  });
+
+  downloader.on("close", code => {
+    clearTimeout(timeout);
+
+    if (code !== 0 || !started) {
+      if (!res.headersSent) {
+        res.status(500).json({
+          success: false,
+          message: "Unable to download this video. It may be private or unsupported."
+        });
+      } else {
+        res.destroy();
+      }
+
+      console.log(errorOutput);
+      return;
+    }
+
+    res.end();
+  });
+
+  req.on("close", () => {
+    if (!res.writableEnded) {
+      downloader.kill("SIGTERM");
+      clearTimeout(timeout);
+    }
+  });
+
 });
 
 app.listen(PORT, () => {
-  console.log("Vidora server running on port " + PORT);
+  console.log("Vidora Downloader running on port " + PORT);
 });
