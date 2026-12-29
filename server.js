@@ -9,79 +9,105 @@ app.use(express.json({ limit: "1mb" }));
 
 const PORT = process.env.PORT || 10000;
 
-// الصفحة الرئيسية
+const platforms = {
+  "tiktok.com": "TikTok",
+  "instagram.com": "Instagram",
+  "facebook.com": "Facebook",
+  "fb.watch": "Facebook"
+};
+
+function getPlatform(hostname) {
+  const host = hostname.toLowerCase().replace(/^www\./, "");
+
+  for (const domain of Object.keys(platforms)) {
+    if (host === domain || host.endsWith("." + domain)) {
+      return platforms[domain];
+    }
+  }
+
+  return null;
+}
+
 app.get("/", (req, res) => {
-    res.json({
-        app: "Vidora",
-        status: "online",
-        message: "Vidora server is running"
-    });
+  res.json({
+    app: "Vidora",
+    status: "online",
+    message: "Vidora server is running"
+  });
 });
 
-// فحص الخادم
 app.get("/api/status", (req, res) => {
-    res.json({
-        success: true,
-        server: "Vidora",
-        status: "running"
-    });
+  res.json({
+    success: true,
+    server: "Vidora",
+    status: "running",
+    version: "2.0"
+  });
 });
 
-// معالجة رابط فيديو مباشر
-app.post("/api/download", (req, res) => {
-    const { url } = req.body || {};
+app.post("/api/download", async (req, res) => {
+  const { url } = req.body || {};
 
-    if (!url) {
-        return res.status(400).json({
-            success: false,
-            message: "Please provide a video URL"
-        });
-    }
-
-    let video;
-
-    try {
-        video = new URL(url);
-    } catch (error) {
-        return res.status(400).json({
-            success: false,
-            message: "Invalid URL"
-        });
-    }
-
-    if (video.protocol !== "https:" &&
-        video.protocol !== "http:") {
-        return res.status(400).json({
-            success: false,
-            message: "Invalid video URL"
-        });
-    }
-
-    const allowedFormats = [
-        ".mp4",
-        ".webm",
-        ".mov"
-    ];
-
-    const isVideo = allowedFormats.some(format =>
-        video.pathname.toLowerCase().endsWith(format)
-    );
-
-    if (!isVideo) {
-        return res.status(400).json({
-            success: false,
-            message: "This is not a direct video link. Please use an authorized MP4, WEBM or MOV link."
-        });
-    }
-
-    res.json({
-        success: true,
-        downloadUrl: video.href,
-        message: "Video link is ready"
+  if (!url) {
+    return res.status(400).json({
+      success: false,
+      message: "Please enter a video URL"
     });
+  }
+
+  let video;
+
+  try {
+    video = new URL(url);
+  } catch {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid URL"
+    });
+  }
+
+  if (!["http:", "https:"].includes(video.protocol)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid URL protocol"
+    });
+  }
+
+  const platform = getPlatform(video.hostname);
+
+  if (platform) {
+    return res.json({
+      success: true,
+      platform,
+      downloadable: false,
+      openUrl: video.href,
+      message:
+        "Open the original video and use the platform's official download option if available."
+    });
+  }
+
+  const allowedFormats = [".mp4", ".webm", ".mov"];
+
+  const isDirectVideo = allowedFormats.some(format =>
+    video.pathname.toLowerCase().endsWith(format)
+  );
+
+  if (isDirectVideo) {
+    return res.json({
+      success: true,
+      platform: "Direct video",
+      downloadable: true,
+      downloadUrl: video.href,
+      message: "Direct video link is ready"
+    });
+  }
+
+  return res.status(400).json({
+    success: false,
+    message: "Unsupported video link"
+  });
 });
 
-// تشغيل الخادم
 app.listen(PORT, () => {
-    console.log("Vidora server running on port " + PORT);
+  console.log("Vidora server running on port " + PORT);
 });
